@@ -52,9 +52,8 @@ var ResolverCacheGracePeriod = time.Hour
 // If a cached stmt will expire within the ResolverCacheGracePeriod it might be requested in the background before
 // expiration. A fresh statement will only be requested if a certain time already has elapsed.
 // This factor defines how much time (relative to the total lifetime of that statement) must have elapsed so that the
-// statement is refreshed. E.g. a factor of 0.
-// 75 means that a statement will only be refreshed if the statement expires within the ResolverCacheGracePeriod and
-// 75% of the statement's lifetime already have elapsed.
+// statement is refreshed. E.g. a factor of 0.75 means that a statement will only be refreshed if the statement expires
+// within the ResolverCacheGracePeriod and 75% of the statement's lifetime already have elapsed.
 // The purpose of this factor is to allow a bigger ResolverCacheGracePeriod and still deal with smaller statement
 // lifetimes.
 var ResolverCacheLifetimeElapsedGraceFactor = 0.5
@@ -1070,23 +1069,7 @@ func getEntityStatementOrConfigurationCtx(
 
 	if stmt := entityStmtCacheGet(subID, issID); stmt != nil {
 		internal.Log("TrustResolver: Obtained entity statement from cache")
-		go func() {
-			remainingLifetime := time.Until(stmt.ExpiresAt.Time)
-			totalLifetime := stmt.ExpiresAt.Sub(stmt.IssuedAt.Time)
-			if remainingLifetime <= ResolverCacheGracePeriod && float64(remainingLifetime)/float64(totalLifetime) > ResolverCacheLifetimeElapsedGraceFactor {
-				internal.Log("TrustResolver: Within grace period, refreshing entity statement")
-				_, err := obtainAndSetEntityStatementOrConfiguration(
-					subID,
-					issID, func() (*EntityStatement, error) {
-						// The background refresh must outlive the caller.
-						return obtainerFnc(context.Background())
-					},
-				)
-				if err != nil {
-					internal.Log("TrustResolver: ", err)
-				}
-			}
-		}()
+		refreshEntityStatementInBackground(subID, issID, stmt, obtainerFnc)
 		return stmt, nil
 	}
 	return obtainAndSetEntityStatementOrConfiguration(
@@ -1094,6 +1077,62 @@ func getEntityStatementOrConfigurationCtx(
 			return obtainerFnc(ctx)
 		},
 	)
+}
+
+// inFlightStmtRefresh tracks background grace refreshes currently in flight,
+// keyed by the entity statement cache key, so that concurrent cache hits on the
+// same statement trigger at most one background refetch at a time.
+var (
+	inFlightStmtRefreshMu sync.Mutex
+	inFlightStmtRefresh   = map[string]struct{}{}
+)
+
+// refreshEntityStatementInBackground refetches a cached entity statement in the
+// background when it is within the resolver's grace period and enough of its
+// lifetime has already elapsed. The refresh runs in a detached goroutine that
+// outlives the caller; concurrent hits on the same statement are deduplicated
+// so at most one refetch is in flight per cache key at a time.
+func refreshEntityStatementInBackground(
+	subID, issID string, stmt *EntityStatement, obtainerFnc func(context.Context) (*EntityStatement, error),
+) {
+	remainingLifetime := time.Until(stmt.ExpiresAt.Time)
+	totalLifetime := stmt.ExpiresAt.Sub(stmt.IssuedAt.Time)
+	if totalLifetime <= 0 {
+		// Malformed or zero-length lifetime: cannot meaningfully judge elapsed
+		// fraction, so do not refresh.
+		return
+	}
+	elapsedFraction := 1 - float64(remainingLifetime)/float64(totalLifetime)
+	if remainingLifetime > ResolverCacheGracePeriod || elapsedFraction < ResolverCacheLifetimeElapsedGraceFactor {
+		return
+	}
+
+	key := cache.EntityStmtCacheKey(subID, issID)
+	inFlightStmtRefreshMu.Lock()
+	if _, inFlight := inFlightStmtRefresh[key]; inFlight {
+		inFlightStmtRefreshMu.Unlock()
+		return
+	}
+	inFlightStmtRefresh[key] = struct{}{}
+	inFlightStmtRefreshMu.Unlock()
+
+	internal.Log("TrustResolver: Within grace period, refreshing entity statement")
+	go func() {
+		defer func() {
+			inFlightStmtRefreshMu.Lock()
+			delete(inFlightStmtRefresh, key)
+			inFlightStmtRefreshMu.Unlock()
+		}()
+		_, err := obtainAndSetEntityStatementOrConfiguration(
+			subID, issID, func() (*EntityStatement, error) {
+				// The background refresh must outlive the caller.
+				return obtainerFnc(context.Background())
+			},
+		)
+		if err != nil {
+			internal.Log("TrustResolver: ", err)
+		}
+	}()
 }
 
 func obtainAndSetEntityStatementOrConfiguration(

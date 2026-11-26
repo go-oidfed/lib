@@ -16,6 +16,16 @@
   its current JWKS, and polling retries in the background after the initial
   backoff (1 s, doubling up to 5 min). `Start` still fails when a trust anchor
   has no JWKS and there is no storage to seed one.
+- **`TrustResolver`: the background cache-grace refresh used an inverted
+  condition and was unbounded** (#223).
+  - The grace refresh is now triggered by the **elapsed** fraction of a cached
+    statement's lifetime (as `ResolverCacheLifetimeElapsedGraceFactor`
+    documents), not the remaining fraction. Previously a short-lived statement
+    was refetched on every cache hit while most of its lifetime remained, and
+    a long-lived one was never refetched near expiry.
+  - At most one background refresh runs per statement at a time: concurrent
+    cache hits on the same statement are deduplicated instead of each starting
+    an unbounded, detached fetch.
 - **`internal/http`: POST requests are neither redirected nor retried** (#211).
   An authenticated federation request (OpenID Federation 1.1 §8.8) is a POST
   carrying the client assertion in its form body.
