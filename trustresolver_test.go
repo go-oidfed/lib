@@ -1,22 +1,29 @@
 package oidfed
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jarcoal/httpmock"
 
 	"github.com/go-oidfed/lib/internal"
-	"github.com/go-oidfed/lib/internal/http"
+	libhttp "github.com/go-oidfed/lib/internal/http"
+	"github.com/go-oidfed/lib/oidfedconst"
+	"github.com/go-oidfed/lib/unixtime"
 )
 
 func setup() {
 	httpmock.Activate()
-	httpmock.ActivateNonDefault(http.Do().GetClient())
+	httpmock.ActivateNonDefault(libhttp.Do().GetClient())
 	internal.EnableDebugLogging()
 	// cache.UseRedisCache(&redis.Options{Addr: "localhost:6379"})
 }
@@ -382,5 +389,106 @@ func TestTrustResolver_ResolveWithType(t *testing.T) {
 				}
 			},
 		)
+	}
+}
+
+func cacheStatementFor(subID, issID string, issuedAgo, expiresIn time.Duration) *EntityStatement {
+	now := time.Now()
+	stmt := &EntityStatement{}
+	stmt.IssuedAt = unixtime.Unixtime{Time: now.Add(-issuedAgo)}
+	stmt.ExpiresAt = unixtime.Unixtime{Time: now.Add(expiresIn)}
+	entityStmtCacheSet(subID, issID, stmt)
+	return stmt
+}
+
+func graceFetchURL(entityID string) string {
+	return strings.TrimSuffix(entityID, "/") + oidfedconst.FederationSuffix
+}
+
+// TestTrustResolver_GraceRefreshElapsedFraction verifies the grace-refresh
+// condition uses the elapsed fraction of the statement's lifetime (as
+// documented) rather than the remaining fraction, and that a statement within
+// the grace period but with too little elapsed lifetime is not refreshed.
+func TestTrustResolver_GraceRefreshElapsedFraction(t *testing.T) {
+	const entityID = "https://grace-fraction.example"
+	url := graceFetchURL(entityID)
+
+	var hits atomic.Int32
+	httpmock.RegisterResponder("GET", url, func(*http.Request) (*http.Response, error) {
+		hits.Add(1)
+		return httpmock.NewStringResponse(500, ""), nil
+	})
+
+	t.Run("near expiry with enough elapsed lifetime refreshes", func(t *testing.T) {
+		hits.Store(0)
+		// total lifetime 1h, 50 min elapsed -> 83% elapsed, 10 min remaining
+		// (within the 1h grace period) -> must refresh.
+		cacheStatementFor(entityID, entityID, 50*time.Minute, 10*time.Minute)
+
+		if _, err := GetEntityConfigurationCtx(context.Background(), entityID); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		deadline := time.Now().Add(500 * time.Millisecond)
+		for hits.Load() == 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := hits.Load(); got == 0 {
+			t.Fatalf("expected background refresh for near-expiry statement, got %d hits", got)
+		}
+	})
+
+	t.Run("within grace but too little elapsed does not refresh", func(t *testing.T) {
+		hits.Store(0)
+		// total lifetime 1h, 20 min elapsed -> 33% elapsed (< 50% factor),
+		// 40 min remaining (within the 1h grace period) -> must NOT refresh.
+		cacheStatementFor(entityID, entityID, 20*time.Minute, 40*time.Minute)
+
+		if _, err := GetEntityConfigurationCtx(context.Background(), entityID); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		time.Sleep(200 * time.Millisecond)
+		if got := hits.Load(); got != 0 {
+			t.Fatalf("expected no refresh for young statement, got %d hits", got)
+		}
+	})
+}
+
+// TestTrustResolver_GraceRefreshSingleflight verifies that concurrent cache
+// hits on the same statement start at most one background refresh at a time.
+func TestTrustResolver_GraceRefreshSingleflight(t *testing.T) {
+	const entityID = "https://grace-singleflight.example"
+	url := graceFetchURL(entityID)
+
+	release := make(chan struct{})
+	var hits atomic.Int32
+	httpmock.RegisterResponder("GET", url, func(*http.Request) (*http.Response, error) {
+		hits.Add(1)
+		<-release // hold the refresh in flight
+		return httpmock.NewStringResponse(500, ""), nil
+	})
+
+	// total lifetime 2h, 100 min elapsed -> 83% elapsed, 20 min remaining.
+	cacheStatementFor(entityID, entityID, 100*time.Minute, 20*time.Minute)
+
+	const concurrency = 8
+	var wg sync.WaitGroup
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = GetEntityConfigurationCtx(context.Background(), entityID)
+		}()
+	}
+	wg.Wait()
+
+	close(release)
+
+	// Give the (deduplicated) single refresh a moment to register its hit.
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for hits.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 background refresh across %d concurrent hits, got %d", concurrency, got)
 	}
 }

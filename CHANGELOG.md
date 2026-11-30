@@ -21,6 +21,30 @@
   a proxy made the authority look as if it had no subordinates. Any non-2xx
   answer is now an error: `*ListRefusedError` for 401 and 403, otherwise
   `list endpoint of <entity> answered HTTP <status>`.
+- **Cached trust chains are tied to the trust anchors' keys** (#216). The
+  `trust_tree_chains` cache key covered the trust anchors' entity IDs but not
+  their JWKS, so a chain verified with one key set was returned without
+  verification for a trust anchor that now has other keys (a re-pin, a
+  `TAJWKSRefresher` rotation, or another caller with different keys for the
+  same entity ID). The key now includes each trust anchor's key thumbprints.
+- **`TAJWKSRefresher`: a failed initial poll of a trust anchor is no longer
+  fatal** (#214). `Start` and `Add` (and so `Update`) returned `initial poll
+  failed for TA …` and never started that trust anchor's polling goroutine;
+  `Start` also stopped at the first such trust anchor, leaving the refresher
+  half-started. The failure is now logged as a warning, the trust anchor keeps
+  its current JWKS, and polling retries in the background after the initial
+  backoff (1 s, doubling up to 5 min). `Start` still fails when a trust anchor
+  has no JWKS and there is no storage to seed one.
+- **`TrustResolver`: the background cache-grace refresh used an inverted
+  condition and was unbounded** (#223).
+  - The grace refresh is now triggered by the **elapsed** fraction of a cached
+    statement's lifetime (as `ResolverCacheLifetimeElapsedGraceFactor`
+    documents), not the remaining fraction. Previously a short-lived statement
+    was refetched on every cache hit while most of its lifetime remained, and
+    a long-lived one was never refetched near expiry.
+  - At most one background refresh runs per statement at a time: concurrent
+    cache hits on the same statement are deduplicated instead of each starting
+    an unbounded, detached fetch.
 - **`internal/http`: POST requests are neither redirected nor retried** (#211).
   An authenticated federation request (OpenID Federation 1.1 §8.8) is a POST
   carrying the client assertion in its form body.
