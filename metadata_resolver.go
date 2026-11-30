@@ -339,7 +339,7 @@ func (r SmartRemoteMetadataResolver) remoteResolverForTA(
 		EntityID:        taID,
 	}
 	if r.ClientAuth != nil {
-		if r.ClientAuth.Force || clientAuthRequired(fe.FederationResolveEndpointAuthMethods) {
+		if r.ClientAuth.Force || advertisesPrivateKeyJWT(fe.FederationResolveEndpointAuthMethods) {
 			rr.ClientAuth = r.ClientAuth.ROProducer
 		}
 		rr.AlgsFromEC = func() []string { return endpointAlgsFromEC(fe) }

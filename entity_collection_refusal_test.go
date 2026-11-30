@@ -190,7 +190,7 @@ func TestCollectorReportsRefusedCollectionWithoutList(t *testing.T) {
 	}
 }
 
-func TestListAuthRequired(t *testing.T) {
+func TestListAuthUnsatisfiable(t *testing.T) {
 	old := DefaultClientAuth
 	t.Cleanup(func() { DefaultClientAuth = old })
 	cases := []struct {
@@ -211,7 +211,7 @@ func TestListAuthRequired(t *testing.T) {
 			if c.auth {
 				DefaultClientAuth = &RequestObjectProducer{}
 			}
-			if got := listAuthRequired(c.methods); got != c.want {
+			if got := listAuthUnsatisfiable(c.methods); got != c.want {
 				t.Fatalf("got %v, want %v", got, c.want)
 			}
 		})

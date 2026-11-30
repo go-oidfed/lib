@@ -206,14 +206,21 @@ func (d *SimpleEntityCollector) reportListError(authority string, err error) {
 	}
 }
 
-// listAuthRequired reports whether the list endpoint advertises
-// authentication without "none" and no client authentication is available
-// to satisfy it.
-func listAuthRequired(authMethods []string) bool {
+// listAuthUnsatisfiable reports whether the list endpoint's required
+// authentication cannot be met: its federation_list_endpoint_auth_methods
+// omits "none", and no configured client authentication can satisfy it (the
+// library can only do private_key_jwt, via DefaultClientAuth). When it
+// returns true the caller should report a *ListRefusedError with Status 0,
+// because the fetch is refused before any request is sent — an unauthenticated
+// GET would only draw a 401. It returns false when no auth is required at all
+// (empty methods, or "none" advertised), or when private_key_jwt is advertised
+// and DefaultClientAuth is set, in which case an authenticated request is
+// attempted and its outcome reported from the actual response.
+func listAuthUnsatisfiable(authMethods []string) bool {
 	if len(authMethods) == 0 || slices.Contains(authMethods, "none") {
 		return false
 	}
-	return !(clientAuthRequired(authMethods) && DefaultClientAuth != nil)
+	return !(advertisesPrivateKeyJWT(authMethods) && DefaultClientAuth != nil)
 }
 
 type mutexedStrSet struct {
@@ -497,7 +504,7 @@ func httpFetchList(listEndpoint, entityID string, fe *FederationEntityMetadata) 
 	if fe != nil {
 		authMethods = fe.FederationListEndpointAuthMethods
 	}
-	if listAuthRequired(authMethods) {
+	if listAuthUnsatisfiable(authMethods) {
 		return nil, &ListRefusedError{Authority: entityID}
 	}
 	resp, errRes, err := httpFederationEndpointRequest(listEndpoint, entityID, nil, authMethods, fe, &[]string{})
