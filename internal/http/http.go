@@ -6,30 +6,50 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/pkg/errors"
 )
 
-var client *resty.Client
+// defaultResponseBodyLimit bounds every response body read into memory. A
+// larger body fails with resty.ErrResponseBodyTooLarge; SetResponseBodyLimit
+// can change it at runtime.
+const defaultResponseBodyLimit = 4 << 20 // 4 MiB
+
+// maxRedirects is the maximum number of redirect hops a request may follow;
+// SetMaxRedirects can change it at runtime.
+var maxRedirects = 10
+
+var (
+	client      *resty.Client
+	transport   *http.Transport
+	dialControl func(network, address string, c syscall.RawConn) error
+)
 
 func init() {
 	client = resty.New()
 	client.SetCookieJar(nil)
 	// client.SetDisableWarn(true)
 	client.SetRetryCount(2)
-	client.SetRedirectPolicy(noPostRedirectPolicy(resty.FlexibleRedirectPolicy(10)))
+	client.SetResponseBodyLimit(defaultResponseBodyLimit)
+	client.SetRedirectPolicy(resty.RedirectPolicyFunc(redirectPolicy))
 	// Fail fast on dead or unresponsive remotes. The per-attempt budget
 	// covers the whole request, but a server that never answers the response
 	// headers is abandoned after 5s, an unreachable host after 3s (dial) or
 	// 5s (TLS handshake). A resolve endpoint that takes this long is better
 	// skipped in favor of the next endpoint or the fallback resolver.
 	client.SetTimeout(15 * time.Second)
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport = http.DefaultTransport.(*http.Transport).Clone()
+	// dialControlApply reads the dialControl package var per dial, so
+	// SetDialControl only swaps the var — no transport rebuild needed. The
+	// control sees the resolved address of every outbound connection.
 	transport.DialContext = (&net.Dialer{
 		Timeout:   3 * time.Second,
 		KeepAlive: 30 * time.Second,
+		Control:   dialControlApply,
 	}).DialContext
 	transport.TLSHandshakeTimeout = 5 * time.Second
 	transport.ResponseHeaderTimeout = 5 * time.Second
@@ -44,22 +64,40 @@ func init() {
 	client.SetHeader("User-Agent", "go-oidfed")
 }
 
+// errRedirectRefused marks a deliberately refused redirect; refused
+// redirects are never retried (see retryCondition).
+var errRedirectRefused = errors.New("redirect refused")
+
 // errPostRedirect is returned for a POST request that was answered with a
 // redirect.
-var errPostRedirect = errors.New("not following a redirect of a POST request")
+var errPostRedirect = fmt.Errorf("%w: not following a redirect of a POST request", errRedirectRefused)
 
-// noPostRedirectPolicy refuses every redirect of a POST request and applies
-// next to the others. A POST may carry a client assertion in its body, which
-// a 307 or 308 redirect would resend to whatever host the redirect names.
-func noPostRedirectPolicy(next resty.RedirectPolicy) resty.RedirectPolicy {
-	return resty.RedirectPolicyFunc(
-		func(req *http.Request, via []*http.Request) error {
-			if len(via) > 0 && via[0].Method == http.MethodPost {
-				return errPostRedirect
-			}
-			return next.Apply(req, via)
-		},
-	)
+// redirectPolicy refuses every redirect of a POST request (a 307/308 would
+// resend the client assertion to whatever host the redirect names) and
+// otherwise follows a redirect only while it stays on the original host and
+// port — except an http to https upgrade may change the port — never from
+// https to http, and only up to maxRedirects hops. Resty calls it with the
+// followed-up request req and the requests so far via (via[0] is the
+// original); returning an error aborts the redirect.
+func redirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) > 0 && via[0].Method == http.MethodPost {
+		return errPostRedirect
+	}
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("%w: stopped after %d redirects", errRedirectRefused, maxRedirects)
+	}
+	orig := via[0].URL
+	if orig.Scheme == "https" && req.URL.Scheme == "http" {
+		return fmt.Errorf("%w: https to http downgrade", errRedirectRefused)
+	}
+	if !strings.EqualFold(req.URL.Hostname(), orig.Hostname()) {
+		return fmt.Errorf("%w: host changed to %q", errRedirectRefused, req.URL.Hostname())
+	}
+	upgrade := orig.Scheme == "http" && req.URL.Scheme == "https"
+	if !upgrade && req.URL.Port() != orig.Port() {
+		return fmt.Errorf("%w: port changed to %q", errRedirectRefused, req.URL.Port())
+	}
+	return nil
 }
 
 // retryCondition reports whether an operation error should be retried: only
@@ -70,6 +108,13 @@ func noPostRedirectPolicy(next resty.RedirectPolicy) resty.RedirectPolicy {
 // non-network errors (e.g. response parsing) are never retried.
 func retryCondition(resp *resty.Response, err error) bool {
 	if err == nil {
+		return false
+	}
+	// A deliberately refused redirect or refused connection (dial control)
+	// must not be retried; without this guard resty retries (the request
+	// error surfaces as a non-timeout net.Error). Decided before the
+	// net.Error branch, which would otherwise say "retry".
+	if errors.Is(err, errRedirectRefused) || errors.Is(err, errDialControlRefused) {
 		return false
 	}
 	// A POST may carry a single-use client assertion (its jti), which a
@@ -90,6 +135,49 @@ func retryCondition(resp *resty.Response, err error) bool {
 // It can be called more than once; the last value wins.
 func SetUserAgent(ua string) {
 	client.SetHeader("User-Agent", ua)
+}
+
+// errDialControlRefused marks an error returned by the configured dial
+// control; a refused connection is never retried (see retryCondition).
+var errDialControlRefused = errors.New("connection refused by dial control")
+
+// dialControlApply runs the configured dial control, if any, and marks its
+// error as a refusal. It is the net.Dialer.Control hook, so it sees the
+// resolved address of every outbound connection (DNS rebinding included).
+func dialControlApply(network, address string, c syscall.RawConn) error {
+	if dialControl == nil {
+		return nil
+	}
+	if err := dialControl(network, address, c); err != nil {
+		return fmt.Errorf("%w: %v", errDialControlRefused, err)
+	}
+	return nil
+}
+
+// SetDialControl installs a function invoked for every outbound connection,
+// after DNS resolution, with the network, the address about to be dialed and
+// the raw connection. Returning an error refuses the connection; a refused
+// connection is not retried. nil, the default, applies no restriction and
+// changes nothing. It must be called before requests are made; a service
+// that walks a federation it does not control can refuse loopback, private
+// and link-local addresses with it.
+func SetDialControl(control func(network, address string, c syscall.RawConn) error) {
+	dialControl = control
+}
+
+// SetMaxRedirects sets the maximum number of redirect hops a GET request may
+// follow. Default 10; a value below 1 refuses every redirect. It must be
+// called before requests are made.
+func SetMaxRedirects(n int) {
+	maxRedirects = n
+}
+
+// SetResponseBodyLimit caps the size of every response body read into memory.
+// Default 4 MiB (defaultResponseBodyLimit); a larger body fails with
+// resty.ErrResponseBodyTooLarge. A non-positive value disables the limit. It
+// must be called before requests are made.
+func SetResponseBodyLimit(limit int) {
+	client.SetResponseBodyLimit(limit)
 }
 
 // HttpError is a type for returning the server's error response including its status code

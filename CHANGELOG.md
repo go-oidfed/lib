@@ -42,6 +42,29 @@
   lacks an issuer. Federation-endpoint client auth (OIDF 1.1 §8.8) was already
   conformant and is unchanged.
 
+### Enhancements
+
+- **`internal/http` shared client: response body limit, dial control, and
+  same-origin redirect policy** (#221). Every entity fetch dials whatever the
+  entity identifier's host resolves to, follows redirects wherever they lead,
+  and reads the answer into memory, so a hostile federation could point the
+  client at loopback, private or link-local addresses (e.g.
+  169.254.169.254) or serve arbitrarily large bodies.
+  - Response bodies are now capped by default at 4 MiB; a larger body fails
+    with `resty.ErrResponseBodyTooLarge` instead of being read into memory.
+    `oidfed.SetResponseBodyLimit` changes the cap (a non-positive value
+    disables it).
+  - New root API `oidfed.SetDialControl(func(network, address string, c
+    syscall.RawConn) error)` installs a `net.Dialer.Control`-style hook that
+    sees the resolved address of every outbound connection (DNS rebinding
+    included) and can refuse it; a refused connection is not retried. `nil`,
+    the default, changes nothing.
+  - GET redirects now stay on the original host and port — except an http to
+    https upgrade, which may change the port — never downgrade https to http,
+    and stop after a hop limit (default 10, `oidfed.SetMaxRedirects`). A
+    redirect to another host or port is refused and not retried. POST
+    redirects continue to be refused (#211).
+    
 ### Bugfixes
 
 - **A list endpoint error without an OpenID Federation error body is no
