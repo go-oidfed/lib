@@ -15,6 +15,12 @@
 
 ### Bugfixes
 
+- **A list endpoint error without an OpenID Federation error body is no
+  longer read as an empty list** (#218). A plain-text or HTML 401/403 (a
+  reverse proxy or gateway in front of a private list endpoint) or a 5xx from
+  a proxy made the authority look as if it had no subordinates. Any non-2xx
+  answer is now an error: `*ListRefusedError` for 401 and 403, otherwise
+  `list endpoint of <entity> answered HTTP <status>`.
 - **Cached trust chains are tied to the trust anchors' keys** (#216). The
   `trust_tree_chains` cache key covered the trust anchors' entity IDs but not
   their JWKS, so a chain verified with one key set was returned without
