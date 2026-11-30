@@ -6,6 +6,7 @@ import (
 	nethttp "net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -171,6 +172,55 @@ type SimpleEntityCollector struct {
 	// federation_list_endpoint. The fast path is enabled by default (zero
 	// value); set this to true to force the classic recursive list traversal.
 	DisableSubordinateCollectionEndpoints bool
+
+	// OnListError, if non-nil, is called with every error the collector meets
+	// while reading an authority's federation_list_endpoint or a
+	// subordinate's federation_collection_endpoint, in addition to the log
+	// line. It lets a caller tell an authority that does not publish its
+	// members from one that has none. A refusal (HTTP 401 or 403, or an
+	// endpoint that requires client authentication the library cannot supply)
+	// is reported as a *ListRefusedError. It may be called concurrently.
+	OnListError func(authority string, err error)
+}
+
+// ListRefusedError reports that an authority refused a list or collection
+// request: its endpoint answered 401 or 403, or its
+// federation_list_endpoint_auth_methods require client authentication that
+// is not configured (Status is 0 then).
+type ListRefusedError struct {
+	Authority string
+	Status    int
+}
+
+// Error implements the error interface
+func (e *ListRefusedError) Error() string {
+	if e.Status == 0 {
+		return "list endpoint of " + e.Authority + " requires client authentication"
+	}
+	return "list endpoint of " + e.Authority + " refused the request: HTTP " + strconv.Itoa(e.Status)
+}
+
+func (d *SimpleEntityCollector) reportListError(authority string, err error) {
+	if d.OnListError != nil {
+		d.OnListError(authority, err)
+	}
+}
+
+// listAuthUnsatisfiable reports whether the list endpoint's required
+// authentication cannot be met: its federation_list_endpoint_auth_methods
+// omits "none", and no configured client authentication can satisfy it (the
+// library can only do private_key_jwt, via DefaultClientAuth). When it
+// returns true the caller should report a *ListRefusedError with Status 0,
+// because the fetch is refused before any request is sent — an unauthenticated
+// GET would only draw a 401. It returns false when no auth is required at all
+// (empty methods, or "none" advertised), or when private_key_jwt is advertised
+// and DefaultClientAuth is set, in which case an authenticated request is
+// attempted and its outcome reported from the actual response.
+func listAuthUnsatisfiable(authMethods []string) bool {
+	if len(authMethods) == 0 || slices.Contains(authMethods, "none") {
+		return false
+	}
+	return !(advertisesPrivateKeyJWT(authMethods) && DefaultClientAuth != nil)
 }
 
 type mutexedStrSet struct {
@@ -454,11 +504,17 @@ func httpFetchList(listEndpoint, entityID string, fe *FederationEntityMetadata) 
 	if fe != nil {
 		authMethods = fe.FederationListEndpointAuthMethods
 	}
+	if listAuthUnsatisfiable(authMethods) {
+		return nil, &ListRefusedError{Authority: entityID}
+	}
 	resp, errRes, err := httpFederationEndpointRequest(listEndpoint, entityID, nil, authMethods, fe, &[]string{})
 	if err != nil {
 		return nil, err
 	}
 	if errRes != nil {
+		if errRes.Status == nethttp.StatusUnauthorized || errRes.Status == nethttp.StatusForbidden {
+			return nil, &ListRefusedError{Authority: entityID, Status: errRes.Status}
+		}
 		return nil, errRes.Err()
 	}
 	entities, ok := resp.Result().(*[]string)

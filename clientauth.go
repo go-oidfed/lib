@@ -29,9 +29,12 @@ func SetDefaultClientAuth(p *RequestObjectProducer) {
 	DefaultClientAuth = p
 }
 
-// clientAuthRequired reports whether the endpoint whose *_auth_methods field is
-// given requires private_key_jwt client authentication.
-func clientAuthRequired(authMethods []string) bool {
+// advertisesPrivateKeyJWT reports whether the endpoint whose *_auth_methods
+// field is given lists private_key_jwt client authentication. private_key_jwt
+// is the only method the library can perform: any other advertised method (or
+// none) means client authentication is not available to callers, even when
+// *_auth_methods is non-empty.
+func advertisesPrivateKeyJWT(authMethods []string) bool {
 	return slices.Contains(authMethods, oidfedconst.AuthMethodPrivateKeyJWT)
 }
 
@@ -86,7 +89,7 @@ func httpFederationEndpointRequestCtx(
 	ctx context.Context, endpoint, aud string, params url.Values, authMethods []string, algEC *FederationEntityMetadata,
 	result any,
 ) (*resty.Response, *internalhttp.HttpError, error) {
-	if clientAuthRequired(authMethods) && DefaultClientAuth != nil {
+	if advertisesPrivateKeyJWT(authMethods) && DefaultClientAuth != nil {
 		form, err := clientAuthForm(params, DefaultClientAuth, aud, endpointAlgsFromEC(algEC))
 		if err != nil {
 			return nil, nil, errors.WithStack(err)
