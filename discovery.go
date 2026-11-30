@@ -1,6 +1,7 @@
 package oidfed
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	nethttp "net/http"
@@ -173,6 +174,27 @@ type SimpleEntityCollector struct {
 	// value); set this to true to force the classic recursive list traversal.
 	DisableSubordinateCollectionEndpoints bool
 
+	// Ctx, when non-nil, is the context the whole collection runs under. Once it
+	// is done no further request is started and CollectEntities returns an error
+	// response instead of a partial result. Zero value (nil) runs against
+	// context.Background().
+	Ctx context.Context
+
+	// MaxWorkers bounds how many collection requests are in flight at once across
+	// the whole tree, including subordinate collections. The pool is shared, so a
+	// pool of 1 is safe: no nested collection waits for a slot its parent holds.
+	// Zero value keeps today's default (128).
+	MaxWorkers int
+
+	// MaxEntities caps the number of unique entities returned; subordinates past
+	// the cap are neither fetched nor walked. Zero value means no cap.
+	MaxEntities int
+
+	// OnEntityLimit, if non-nil, is called exactly once with the configured
+	// MaxEntities the first time an entity has to be dropped because the cap was
+	// reached. It may be called concurrently.
+	OnEntityLimit func(limit int)
+
 	// OnListError, if non-nil, is called with every error the collector meets
 	// while reading an authority's federation_list_endpoint or a
 	// subordinate's federation_collection_endpoint, in addition to the log
@@ -228,16 +250,16 @@ type mutexedStrSet struct {
 	mutex sync.RWMutex
 }
 
-func (ms *mutexedStrSet) Has(s ...string) bool {
-	ms.mutex.RLock()
-	defer ms.mutex.RUnlock()
-	return ms.set.Has(s...)
-}
-
-func (ms *mutexedStrSet) Add(s ...string) {
+// Add marks s as visited and reports whether it was newly added (the
+// caller should process it); it returns false if s was already visited.
+func (ms *mutexedStrSet) Add(s string) bool {
 	ms.mutex.Lock()
 	defer ms.mutex.Unlock()
-	ms.set.Add(s...)
+	if ms.set.Has(s) {
+		return false
+	}
+	ms.set.Add(s)
+	return true
 }
 
 func newMutexedStrSet() *mutexedStrSet {
@@ -303,9 +325,17 @@ func (d *SimpleEntityCollector) CollectEntities(req apimodel.EntityCollectionReq
 ) {
 	d.visitedEntities = newMutexedStrSet()
 	entities := d.collect(req, NewTrustAnchorsFromEntityIDs(req.TrustAnchor)...)
-	return &EntityCollectionResponse{
-		Entities: entities,
-	}, nil
+	ctx := d.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, &ErrorResponse{
+			Error:  ErrorTemporarilyUnavailable("entity collection cancelled: " + err.Error()),
+			Status: nethttp.StatusServiceUnavailable,
+		}
+	}
+	return &EntityCollectionResponse{Entities: entities}, nil
 }
 
 const maxCollectWorkers = 128
@@ -320,11 +350,23 @@ func (d *SimpleEntityCollector) collect(
 	}
 	internal.Logf("Discovery: Discovering Entities for authorities: %+q", entityIDs)
 
+	workers := maxCollectWorkers
+	if d.MaxWorkers > 0 {
+		workers = d.MaxWorkers
+	}
+	ctx := d.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	result := &collectorResult{
-		seen:       make(map[string]bool),
-		entityChan: make(chan *CollectedEntity),
-		doneChan:   make(chan struct{}),
-		workerPool: make(chan struct{}, maxCollectWorkers),
+		seen:          make(map[string]bool),
+		entityChan:    make(chan *CollectedEntity),
+		doneChan:      make(chan struct{}),
+		workerPool:    make(chan struct{}, workers),
+		ctx:           ctx,
+		maxEntities:   d.MaxEntities,
+		onEntityLimit: d.OnEntityLimit,
 	}
 
 	// Start the collector goroutine
@@ -513,7 +555,10 @@ func httpFetchList(listEndpoint, entityID string, fe *FederationEntityMetadata) 
 	}
 	if errRes != nil {
 		if errRes.Status == nethttp.StatusUnauthorized || errRes.Status == nethttp.StatusForbidden {
-			return nil, &ListRefusedError{Authority: entityID, Status: errRes.Status}
+			return nil, &ListRefusedError{
+				Authority: entityID,
+				Status:    errRes.Status,
+			}
 		}
 		return nil, errRes.Err()
 	}

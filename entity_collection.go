@@ -1,9 +1,11 @@
 package oidfed
 
 import (
+	"context"
 	nethttp "net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	arrays "github.com/adam-hanna/arrayOperations"
 	"github.com/pkg/errors"
@@ -14,16 +16,21 @@ import (
 )
 
 type collectorResult struct {
-	entities   []*CollectedEntity
-	seen       map[string]bool
-	seenMu     sync.Mutex
-	entityChan chan *CollectedEntity
-	doneChan   chan struct{}
-	workerPool chan struct{}
-	wg         sync.WaitGroup
-	ta         *EntityStatement
-	taErr      error
-	taOnce     sync.Once
+	entities      []*CollectedEntity
+	seen          map[string]bool
+	seenMu        sync.Mutex
+	entityChan    chan *CollectedEntity
+	doneChan      chan struct{}
+	workerPool    chan struct{}
+	wg            sync.WaitGroup
+	ctx           context.Context
+	maxEntities   int
+	onEntityLimit func(limit int)
+	limitReached  atomic.Bool
+	limitOnce     sync.Once
+	ta            *EntityStatement
+	taErr         error
+	taOnce        sync.Once
 }
 
 func (r *collectorResult) collectEntities() {
@@ -31,6 +38,11 @@ func (r *collectorResult) collectEntities() {
 		r.seenMu.Lock()
 		if !r.seen[e.EntityID] {
 			r.seen[e.EntityID] = true
+			if r.maxEntities > 0 && len(r.entities) >= r.maxEntities {
+				r.seenMu.Unlock()
+				r.noteLimitReached()
+				continue
+			}
 			r.entities = append(r.entities, e)
 		}
 		r.seenMu.Unlock()
@@ -38,12 +50,36 @@ func (r *collectorResult) collectEntities() {
 	r.doneChan <- struct{}{}
 }
 
+// noteLimitReached records, once, that the entity cap was hit and calls the
+// OnEntityLimit hook.
+func (r *collectorResult) noteLimitReached() {
+	r.limitOnce.Do(
+		func() {
+			r.limitReached.Store(true)
+			if r.onEntityLimit != nil {
+				r.onEntityLimit(r.maxEntities)
+			}
+		},
+	)
+}
+
+// overLimit reports whether the entity cap has already been reached.
+func (r *collectorResult) overLimit() bool {
+	return r.maxEntities > 0 && r.limitReached.Load()
+}
+
 func (r *collectorResult) runWorker(task func()) {
-	r.workerPool <- struct{}{} // acquire token
 	r.wg.Go(
 		func() {
-			defer func() { <-r.workerPool }() // release token
-			task()
+			if r.ctx.Err() != nil {
+				return
+			}
+			select {
+			case r.workerPool <- struct{}{}: // acquire token
+				defer func() { <-r.workerPool }() // release token
+				task()
+			case <-r.ctx.Done():
+			}
 		},
 	)
 }
@@ -55,13 +91,12 @@ func (r *collectorResult) processAuthority(
 ) {
 	r.runWorker(
 		func() {
-			if collector.visitedEntities.Has(authority.EntityID) {
+			if !collector.visitedEntities.Add(authority.EntityID) {
 				internal.Logf("Discovery: Already visited: %s -> skipping", authority.EntityID)
 				return
 			}
-			collector.visitedEntities.Add(authority.EntityID)
 
-			stmt, err := GetEntityConfiguration(authority.EntityID)
+			stmt, err := GetEntityConfigurationCtx(r.ctx, authority.EntityID)
 			if err != nil {
 				internal.Logf("Discovery: Could not get entity configuration: %s -> skipping", err.Error())
 				return
@@ -84,6 +119,9 @@ func (r *collectorResult) processAuthority(
 			}
 
 			for _, subordinateID := range subordinates {
+				if r.ctx.Err() != nil || r.overLimit() {
+					return
+				}
 				r.processSubordinate(subordinateID, req, collector)
 			}
 		},
@@ -97,7 +135,15 @@ func (r *collectorResult) processSubordinate(
 ) {
 	r.runWorker(
 		func() {
-			entityConfig, err := GetEntityConfiguration(subordinateID)
+			if r.overLimit() {
+				return
+			}
+			if !collector.visitedEntities.Add(subordinateID) {
+				internal.Logf("Discovery: Already visited: %s -> skipping", subordinateID)
+				return
+			}
+
+			entityConfig, err := GetEntityConfigurationCtx(r.ctx, subordinateID)
 			if err != nil {
 				internal.Logf("Discovery: Failed to get entity config for %s: %s", subordinateID, err.Error())
 				return
@@ -110,13 +156,12 @@ func (r *collectorResult) processSubordinate(
 
 			et := entityConfig.Metadata.GuessEntityTypes()
 			if r.shouldIncludeEntity(entityConfig, et, req) {
-				entity := r.createCollectedEntity(subordinateID, et, entityConfig, req)
-				r.entityChan <- entity
+				r.entityChan <- r.createCollectedEntity(subordinateID, et, entityConfig, req)
 			}
 
-			// Fast path: if the subordinate publishes a federation_collection_endpoint,
-			// delegate enumeration of its whole subtree to that endpoint instead of
-			// recursively descending its federation_list_endpoint level by level.
+			// Walk the subordinate's subtree: fast path via its collection
+			// endpoint, else the classic list traversal. Both run on the shared
+			// pool, so recursion can never deadlock on it.
 			if !collector.DisableSubordinateCollectionEndpoints &&
 				hasValidFederationCollectionEndpoint(entityConfig) {
 				remote, ok, collErr := r.collectViaCollectionEndpoint(
@@ -139,15 +184,21 @@ func (r *collectorResult) processSubordinate(
 			}
 
 			if hasValidFederationListEndpoint(entityConfig) {
-				nested := collector.collect(
-					req, func() *TrustAnchor {
-						ta := &TrustAnchor{EntityID: subordinateID}
-						ta.SetJWKS(entityConfig.JWKS)
-						return ta
-					}(),
+				subordinates, err := fetchList(
+					entityConfig.Metadata.FederationEntity.FederationListEndpoint,
+					subordinateID,
+					entityConfig.Metadata.FederationEntity,
 				)
-				for _, nestedEntity := range nested {
-					r.entityChan <- nestedEntity
+				if err != nil {
+					internal.Logf("Discovery: Could not fetch subordinates of %s: %s", subordinateID, err.Error())
+					collector.reportListError(subordinateID, err)
+					return
+				}
+				for _, subID := range subordinates {
+					if r.ctx.Err() != nil || r.overLimit() {
+						return
+					}
+					r.processSubordinate(subID, req, collector)
 				}
 			}
 		},
@@ -179,7 +230,10 @@ func (r *collectorResult) collectViaCollectionEndpoint(
 			"Entity Collection: delegated subordinate collection endpoint for %s failed: %s", subordinateID, errDesc,
 		)
 		if errRes.Status == nethttp.StatusUnauthorized || errRes.Status == nethttp.StatusForbidden {
-			return nil, false, &ListRefusedError{Authority: subordinateID, Status: errRes.Status}
+			return nil, false, &ListRefusedError{
+				Authority: subordinateID,
+				Status:    errRes.Status,
+			}
 		}
 		return nil, false, errors.Errorf("collection endpoint error: %d: %s", errRes.Status, errDesc)
 	}
