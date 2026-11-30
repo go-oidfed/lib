@@ -2,6 +2,25 @@
 
 ### Features
 
+- **`SimpleEntityCollector` gains a shared worker pool, an entity cap, and a
+  context** (#222). Previously each `collect` call — including the nested one
+  `processSubordinate` started for every subordinate with a
+  `federation_list_endpoint` — created a fresh pool of up to 128 workers, so an
+  intermediate federation could have 128 workers **per level** and control how
+  many requests were sent at once, and a walk ran forever with no cap and no
+  way to stop. Now:
+  - one pool is shared across the whole tree (`MaxWorkers`, zero value keeps
+    128; a pool of 1 is safe — no nested collection waits for a slot its parent
+    holds), and subordinates walk their own subtree on the shared result
+    instead of via a nested `collect`, so a subordinate's entity configuration
+    is fetched once instead of twice;
+  - `MaxEntities` caps the number of unique entities returned; subordinates
+    past the cap are neither fetched nor walked, and `OnEntityLimit` fires
+    exactly once with the configured limit when an entity is dropped;
+  - `Ctx` bounds the whole collection: once it is done no further request is
+    started and `CollectEntities` returns a 503 `TemporarilyUnavailable` error
+    response instead of a partial result. All zero values preserve previous
+    behavior.
 - **`SimpleEntityCollector` reports list endpoint errors** (#217). A new
   `OnListError func(authority string, err error)` hook is called, in addition
   to the existing log line, for every error reading an authority's
