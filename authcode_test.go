@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-oidfed/lib/internal/jwx"
 	libjwx "github.com/go-oidfed/lib/jwx"
+	"github.com/go-oidfed/lib/oidfedconst"
 )
 
 func TestRequestObjectProducer_RequestObject(t *testing.T) {
@@ -354,6 +355,9 @@ func TestRequestObjectProducer_ClientAssertion_EdgeCases(t *testing.T) {
 		assert.Equal(t, rp1.EntityID, data["iss"])
 		assert.Equal(t, rp1.EntityID, data["sub"])
 		assert.Equal(t, "https://token.example.com", data["aud"])
+
+		// RFC 10070 §5: protected header carries typ client-authentication+jwt
+		assert.True(t, m.VerifyType(oidfedconst.JWTTypeClientAuthentication))
 	})
 }
 
@@ -477,6 +481,25 @@ func TestFederationLeaf_CodeExchange(t *testing.T) {
 				assert.Equal(t, "test-code", req.Form.Get("code"))
 				assert.NotEmpty(t, req.Form.Get("client_assertion"))
 				assert.Equal(t, "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", req.Form.Get("client_assertion_type"))
+
+				// RFC 10070 §4: client assertion aud MUST be the AS issuer
+				// identifier, never the token endpoint URL. The protected header
+				// MUST carry typ client-authentication+jwt (RFC 10070 §5).
+				m, err := jwx.Parse([]byte(req.Form.Get("client_assertion")))
+				if err != nil {
+					return httpmock.NewJsonResponse(400, map[string]string{"error": "invalid_client_assertion"})
+				}
+				payload, err := m.VerifyWithSet(rp1.jwks)
+				if err != nil {
+					return httpmock.NewJsonResponse(400, map[string]string{"error": "invalid_client_assertion"})
+				}
+				var claims map[string]any
+				if err := json.Unmarshal(payload, &claims); err != nil {
+					return httpmock.NewJsonResponse(400, map[string]string{"error": "invalid_client_assertion"})
+				}
+				assert.Equal(t, op1.EntityID, claims["aud"])
+				assert.NotEqual(t, tokenEndpoint, claims["aud"])
+				assert.True(t, m.VerifyType(oidfedconst.JWTTypeClientAuthentication))
 
 				return httpmock.NewJsonResponse(200, map[string]any{
 					"access_token":  "access_token_123",

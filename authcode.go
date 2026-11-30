@@ -114,7 +114,15 @@ func (rop RequestObjectProducer) signPayload(data []byte, headers jws.Headers, a
 	return jwx.SignPayload(data, alg, signer, headers)
 }
 
-// ClientAssertion creates a new signed client assertion jwt for the passed audience
+// ClientAssertion creates a new signed client assertion jwt for the passed audience.
+//
+// The audience MUST be the authorization server's issuer identifier (RFC 8414)
+// for OAuth token-endpoint client authentication (RFC 10070 §4), or the Entity
+// Identifier of the entity whose federation endpoint is called (OpenID
+// Federation 1.1 §8.8); never an endpoint URL. The protected header carries
+// typ "client-authentication+jwt" (RFC 10070 §5); receiving servers that
+// predate the registered type MUST NOT reject untyped assertions, but they
+// MUST reject any audience other than the issuer identifier.
 func (rop RequestObjectProducer) ClientAssertion(aud string, alg ...string) ([]byte, error) {
 	now := time.Now()
 	assertionValues := map[string]any{
@@ -135,7 +143,11 @@ func (rop RequestObjectProducer) ClientAssertion(aud string, alg ...string) ([]b
 		return nil, errors.Wrap(err, "could not marshal client assertion into JWT")
 	}
 
-	return rop.signPayload(j, nil, alg...)
+	h := jws.NewHeaders()
+	if err := h.Set(jws.TypeKey, oidfedconst.JWTTypeClientAuthentication); err != nil {
+		return nil, errors.Wrap(err, "could not set typ header")
+	}
+	return rop.signPayload(j, h, alg...)
 }
 
 // GetAuthorizationURL creates an authorization url
@@ -234,8 +246,13 @@ func (f FederationLeaf) CodeExchange(
 	params.Set("redirect_uri", redirectURI)
 	params.Set("client_id", f.EntityID())
 
+	// RFC 10070 §4: the client authentication JWT's aud MUST be the
+	// authorization server's issuer identifier, never the token endpoint URL.
+	if opMetadata.Issuer == "" {
+		return nil, nil, errors.New("OIDC provider metadata is missing issuer identifier")
+	}
 	clientAssertion, err := f.oidcROProducer.ClientAssertion(
-		opMetadata.TokenEndpoint,
+		opMetadata.Issuer,
 		opMetadata.TokenEndpointAuthSigningAlgValuesSupported...,
 	)
 	if err != nil {

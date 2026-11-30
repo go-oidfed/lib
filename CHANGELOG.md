@@ -32,6 +32,16 @@
   federation that does not publish its member list from one that has none. A
   nil hook changes nothing.
 
+- **RFC 10070 conformance for client-authentication JWTs**.
+  `RequestObjectProducer.ClientAssertion` now sets the protected header
+  `typ: client-authentication+jwt` (RFC 10070 §5), and
+  `FederationLeaf.CodeExchange` mints the OIDC token-endpoint client assertion
+  with `aud` set to the authorization server's issuer identifier instead of
+  the token endpoint URL (RFC 10070 §4). `aud` must be the issuer identifier,
+  never an endpoint URL; an `OIDCErrorResponse` is returned when OP metadata
+  lacks an issuer. Federation-endpoint client auth (OIDF 1.1 §8.8) was already
+  conformant and is unchanged.
+
 ### Bugfixes
 
 - **A list endpoint error without an OpenID Federation error body is no

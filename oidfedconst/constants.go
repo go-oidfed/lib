@@ -27,6 +27,7 @@ const (
 	JWTTypeJWKS                             = "jwk-set+jwt"
 	JWTTypeExplicitRegistrationResponse     = "explicit-registration-response+jwt"
 	JWTTypeTrustMarkStatusResponse          = "trust-mark-status-response+jwt"
+	JWTTypeClientAuthentication             = "client-authentication+jwt"
 )
 
 // Constants for entity types
