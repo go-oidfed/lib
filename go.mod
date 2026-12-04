@@ -13,7 +13,7 @@ require (
 	github.com/google/go-querystring v1.2.0
 	github.com/google/uuid v1.6.0
 	github.com/jarcoal/httpmock v1.4.2
-	github.com/jwx-go/compsig/v4 v4.0.6
+	github.com/jwx-go/compsig/v4 v4.1.0
 	github.com/jwx-go/ed448/v4 v4.0.5
 	github.com/jwx-go/es256k/v4 v4.0.4
 	github.com/lestrrat-go/jwx/v4 v4.6.0
