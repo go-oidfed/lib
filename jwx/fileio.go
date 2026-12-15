@@ -60,8 +60,8 @@ func ParseSignerFromPEM(data []byte, alg jwa.SignatureAlgorithm) (SigningKey, er
 			return nil, errors.WithStack(err)
 		}
 		sk = key
-	case compsig.MLDSA44ES256(), compsig.MLDSA65ES256(), compsig.MLDSA87ES384(),
-		compsig.MLDSA44Ed25519(), compsig.MLDSA65Ed25519(), compsig.MLDSA87Ed448():
+	case compsig.MLDSA44ES256(), compsig.MLDSA65ES256(), compsig.MLDSA65ES384(),
+		compsig.MLDSA87ES384(), compsig.MLDSA44Ed25519():
 		key, err := parseCompsigPKCS8PrivateKey(block.Bytes)
 		if err != nil {
 			return nil, errors.WithStack(err)

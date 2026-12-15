@@ -49,8 +49,8 @@ func generatePrivateKey(alg jwa.SignatureAlgorithm, rsaKeyLen int) (
 		sk, err = mldsa.GenerateKey(mldsa.MLDSA65())
 	case jwa.MLDSA87():
 		sk, err = mldsa.GenerateKey(mldsa.MLDSA87())
-	case compsig.MLDSA44ES256(), compsig.MLDSA65ES256(), compsig.MLDSA87ES384(),
-		compsig.MLDSA44Ed25519(), compsig.MLDSA65Ed25519(), compsig.MLDSA87Ed448():
+	case compsig.MLDSA44ES256(), compsig.MLDSA65ES256(), compsig.MLDSA65ES384(),
+		compsig.MLDSA87ES384(), compsig.MLDSA44Ed25519():
 		var csk *compsig.PrivateKey
 		csk, err = compsig.GenerateKey(alg)
 		if err != nil {

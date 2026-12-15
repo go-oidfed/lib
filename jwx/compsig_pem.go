@@ -14,10 +14,9 @@ import (
 var (
 	oidMLDSA44ES256   = asn1.ObjectIdentifier{2, 16, 840, 1, 114027, 80, 8, 1, 63}
 	oidMLDSA65ES256   = asn1.ObjectIdentifier{2, 16, 840, 1, 114027, 80, 8, 1, 68}
+	oidMLDSA65ES384   = asn1.ObjectIdentifier{2, 16, 840, 1, 114027, 80, 8, 1, 69}
 	oidMLDSA87ES384   = asn1.ObjectIdentifier{2, 16, 840, 1, 114027, 80, 8, 1, 72}
 	oidMLDSA44Ed25519 = asn1.ObjectIdentifier{2, 16, 840, 1, 114027, 80, 8, 1, 62}
-	oidMLDSA65Ed25519 = asn1.ObjectIdentifier{2, 16, 840, 1, 114027, 80, 8, 1, 71}
-	oidMLDSA87Ed448   = asn1.ObjectIdentifier{2, 16, 840, 1, 114027, 80, 8, 1, 74}
 )
 
 type compsigPKCS8 struct {
@@ -36,14 +35,12 @@ func compsigAlgToOID(alg jwa.SignatureAlgorithm) (asn1.ObjectIdentifier, error) 
 		return oidMLDSA44ES256, nil
 	case compsig.MLDSA65ES256().String():
 		return oidMLDSA65ES256, nil
+	case compsig.MLDSA65ES384().String():
+		return oidMLDSA65ES384, nil
 	case compsig.MLDSA87ES384().String():
 		return oidMLDSA87ES384, nil
 	case compsig.MLDSA44Ed25519().String():
 		return oidMLDSA44Ed25519, nil
-	case compsig.MLDSA65Ed25519().String():
-		return oidMLDSA65Ed25519, nil
-	case compsig.MLDSA87Ed448().String():
-		return oidMLDSA87Ed448, nil
 	default:
 		return nil, fmt.Errorf("compsig: unknown algorithm %s", alg.String())
 	}
@@ -55,21 +52,19 @@ func compsigOIDToAlg(oid asn1.ObjectIdentifier) (jwa.SignatureAlgorithm, error) 
 		return compsig.MLDSA44ES256(), nil
 	case oid.Equal(oidMLDSA65ES256):
 		return compsig.MLDSA65ES256(), nil
+	case oid.Equal(oidMLDSA65ES384):
+		return compsig.MLDSA65ES384(), nil
 	case oid.Equal(oidMLDSA87ES384):
 		return compsig.MLDSA87ES384(), nil
 	case oid.Equal(oidMLDSA44Ed25519):
 		return compsig.MLDSA44Ed25519(), nil
-	case oid.Equal(oidMLDSA65Ed25519):
-		return compsig.MLDSA65Ed25519(), nil
-	case oid.Equal(oidMLDSA87Ed448):
-		return compsig.MLDSA87Ed448(), nil
 	default:
 		return jwa.SignatureAlgorithm{}, fmt.Errorf("not a composite signature key, got algorithm OID %s", oid)
 	}
 }
 
 func marshalCompsigPKCS8PrivateKey(key *compsig.PrivateKey) ([]byte, error) {
-	raw, err := key.MarshalBinary()
+	raw, err := key.MarshalDraftBinary()
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal composite private key: %w", err)
 	}

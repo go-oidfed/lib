@@ -1,3 +1,23 @@
+## go-oidfed/lib 0.16.0
+
+### Features
+
+- **Post-quantum composite signatures follow `draft-ietf-jose-pq-composite-sigs-07`
+  and RFC 10073** (`compsig` v4.1.0, `jwx` v4.7.2). Added
+  `ML-DSA-65-ES384`; dropped the deprecated `ML-DSA-65-Ed25519` and
+  `ML-DSA-87-Ed448` from supported/generated/parsed algorithms.
+- **Composite private keys are exported in the draft-07 private-key format**
+  (`MarshalDraftBinary`). PEM parsing still accepts the legacy raw-scalar
+  encoding.
+
+### Breaking changes
+
+- Composite signatures produced by earlier releases no longer verify by
+  default, and signatures from this release do not verify under earlier
+  `compsig` versions. Re-sign issued artifacts or opt in to legacy
+  verification with `compsig.SetLegacyBase64URLVerification(true)` while old
+  tokens remain in circulation.
+
 ## go-oidfed/lib 0.15.0
 
 ### Features

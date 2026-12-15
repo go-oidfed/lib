@@ -191,24 +191,13 @@ func TestGeneratePrivateKey(t *testing.T) {
 	)
 
 	t.Run(
-		"Compsig ML-DSA-65-Ed25519", func(t *testing.T) {
-			sk, err := generatePrivateKey(compsig.MLDSA65Ed25519(), 0)
+		"Compsig ML-DSA-65-ES384", func(t *testing.T) {
+			sk, err := generatePrivateKey(compsig.MLDSA65ES384(), 0)
 			require.NoError(t, err)
 			assert.NotNil(t, sk)
 			w, ok := sk.(*compsigSigningKey)
 			assert.True(t, ok, "expected *compsigSigningKey")
-			assert.Equal(t, "ML-DSA-65-Ed25519", w.sk.Algorithm().String())
-		},
-	)
-
-	t.Run(
-		"Compsig ML-DSA-87-Ed448", func(t *testing.T) {
-			sk, err := generatePrivateKey(compsig.MLDSA87Ed448(), 0)
-			require.NoError(t, err)
-			assert.NotNil(t, sk)
-			w, ok := sk.(*compsigSigningKey)
-			assert.True(t, ok, "expected *compsigSigningKey")
-			assert.Equal(t, "ML-DSA-87-Ed448", w.sk.Algorithm().String())
+			assert.Equal(t, "ML-DSA-65-ES384", w.sk.Algorithm().String())
 		},
 	)
 
@@ -472,11 +461,11 @@ func TestGenerateKeyPair(t *testing.T) {
 			0,
 		},
 		{
-			compsig.MLDSA65Ed25519(),
+			compsig.MLDSA65ES384(),
 			0,
 		},
 		{
-			compsig.MLDSA87Ed448(),
+			compsig.MLDSA87ES384(),
 			0,
 		},
 	}
@@ -1571,9 +1560,9 @@ func TestCompsig_MLDSA44ES256_PEMRoundTrip(t *testing.T) {
 
 	parsed, err := parseCompsigPKCS8PrivateKey(block.Bytes)
 	require.NoError(t, err)
-	rawOrig, _ := sk.sk.MarshalBinary()
-	rawParsed, _ := parsed.MarshalBinary()
-	assert.Equal(t, rawOrig, rawParsed)
+	draftOrig, _ := sk.sk.MarshalDraftBinary()
+	draftParsed, _ := parsed.MarshalDraftBinary()
+	assert.Equal(t, draftOrig, draftParsed)
 }
 
 func TestCompsig_MLDSA65ES256_SignAndVerify(t *testing.T) {
@@ -1602,9 +1591,9 @@ func TestCompsig_MLDSA65ES256_PEMRoundTrip(t *testing.T) {
 
 	parsed, err := parseCompsigPKCS8PrivateKey(block.Bytes)
 	require.NoError(t, err)
-	rawOrig, _ := sk.sk.MarshalBinary()
-	rawParsed, _ := parsed.MarshalBinary()
-	assert.Equal(t, rawOrig, rawParsed)
+	draftOrig, _ := sk.sk.MarshalDraftBinary()
+	draftParsed, _ := parsed.MarshalDraftBinary()
+	assert.Equal(t, draftOrig, draftParsed)
 }
 
 func TestCompsig_MLDSA87ES384_SignAndVerify(t *testing.T) {
@@ -1633,9 +1622,9 @@ func TestCompsig_MLDSA87ES384_PEMRoundTrip(t *testing.T) {
 
 	parsed, err := parseCompsigPKCS8PrivateKey(block.Bytes)
 	require.NoError(t, err)
-	rawOrig, _ := sk.sk.MarshalBinary()
-	rawParsed, _ := parsed.MarshalBinary()
-	assert.Equal(t, rawOrig, rawParsed)
+	draftOrig, _ := sk.sk.MarshalDraftBinary()
+	draftParsed, _ := parsed.MarshalDraftBinary()
+	assert.Equal(t, draftOrig, draftParsed)
 }
 
 func TestCompsig_MLDSA44Ed25519_SignAndVerify(t *testing.T) {
@@ -1664,27 +1653,27 @@ func TestCompsig_MLDSA44Ed25519_PEMRoundTrip(t *testing.T) {
 
 	parsed, err := parseCompsigPKCS8PrivateKey(block.Bytes)
 	require.NoError(t, err)
-	rawOrig, _ := sk.sk.MarshalBinary()
-	rawParsed, _ := parsed.MarshalBinary()
-	assert.Equal(t, rawOrig, rawParsed)
+	draftOrig, _ := sk.sk.MarshalDraftBinary()
+	draftParsed, _ := parsed.MarshalDraftBinary()
+	assert.Equal(t, draftOrig, draftParsed)
 }
 
-func TestCompsig_MLDSA65Ed25519_SignAndVerify(t *testing.T) {
-	sk, pk, _, err := GenerateKeyPair(compsig.MLDSA65Ed25519(), 0)
+func TestCompsig_MLDSA65ES384_SignAndVerify(t *testing.T) {
+	sk, pk, _, err := GenerateKeyPair(compsig.MLDSA65ES384(), 0)
 	require.NoError(t, err)
-	payload := []byte(`{"hello":"compsig-65-ed25519"}`)
+	payload := []byte(`{"hello":"compsig-65-es384"}`)
 
-	signed, err := SignWithType(payload, nil, oidfedconst.JWTTypeEntityStatement, compsig.MLDSA65Ed25519(), sk)
+	signed, err := SignWithType(payload, nil, oidfedconst.JWTTypeEntityStatement, compsig.MLDSA65ES384(), sk)
 	require.NoError(t, err)
 	assert.NotEmpty(t, signed)
 
-	verified, err := jws.Verify(signed, jws.WithKey(compsig.MLDSA65Ed25519(), pk))
+	verified, err := jws.Verify(signed, jws.WithKey(compsig.MLDSA65ES384(), pk))
 	require.NoError(t, err)
 	assert.Equal(t, payload, verified)
 }
 
-func TestCompsig_MLDSA65Ed25519_PEMRoundTrip(t *testing.T) {
-	sk := testKey(t, compsig.MLDSA65Ed25519()).(*compsigSigningKey)
+func TestCompsig_MLDSA65ES384_PEMRoundTrip(t *testing.T) {
+	sk := testKey(t, compsig.MLDSA65ES384()).(*compsigSigningKey)
 
 	pemData := exportCompsigPrivateKeyAsPem(sk.sk)
 	require.NotNil(t, pemData)
@@ -1695,47 +1684,66 @@ func TestCompsig_MLDSA65Ed25519_PEMRoundTrip(t *testing.T) {
 
 	parsed, err := parseCompsigPKCS8PrivateKey(block.Bytes)
 	require.NoError(t, err)
-	rawOrig, _ := sk.sk.MarshalBinary()
-	rawParsed, _ := parsed.MarshalBinary()
-	assert.Equal(t, rawOrig, rawParsed)
+	draftOrig, _ := sk.sk.MarshalDraftBinary()
+	draftParsed, _ := parsed.MarshalDraftBinary()
+	assert.Equal(t, draftOrig, draftParsed)
 }
 
-func TestCompsig_MLDSA87Ed448_SignAndVerify(t *testing.T) {
-	sk, pk, _, err := GenerateKeyPair(compsig.MLDSA87Ed448(), 0)
-	require.NoError(t, err)
-	payload := []byte(`{"hello":"compsig-87-ed448"}`)
+func TestCompsig_ExportUsesDraftEncoding(t *testing.T) {
+	sk := testKey(t, compsig.MLDSA65ES384()).(*compsigSigningKey)
 
-	signed, err := SignWithType(payload, nil, oidfedconst.JWTTypeEntityStatement, compsig.MLDSA87Ed448(), sk)
-	require.NoError(t, err)
-	assert.NotEmpty(t, signed)
-
-	verified, err := jws.Verify(signed, jws.WithKey(compsig.MLDSA87Ed448(), pk))
-	require.NoError(t, err)
-	assert.Equal(t, payload, verified)
-}
-
-func TestCompsig_MLDSA87Ed448_PEMRoundTrip(t *testing.T) {
-	sk := testKey(t, compsig.MLDSA87Ed448()).(*compsigSigningKey)
-
-	pemData := exportCompsigPrivateKeyAsPem(sk.sk)
-	require.NotNil(t, pemData)
-
-	block, _ := pem.Decode(pemData)
+	block, _ := pem.Decode(exportCompsigPrivateKeyAsPem(sk.sk))
 	require.NotNil(t, block)
-	assert.Equal(t, "PRIVATE KEY", block.Type)
 
-	parsed, err := parseCompsigPKCS8PrivateKey(block.Bytes)
+	var pkcs8 compsigPKCS8
+	_, err := asn1.Unmarshal(block.Bytes, &pkcs8)
 	require.NoError(t, err)
-	rawOrig, _ := sk.sk.MarshalBinary()
-	rawParsed, _ := parsed.MarshalBinary()
-	assert.Equal(t, rawOrig, rawParsed)
+	var raw []byte
+	_, err = asn1.Unmarshal(pkcs8.PrivateKey, &raw)
+	require.NoError(t, err)
+
+	draft, err := sk.sk.MarshalDraftBinary()
+	require.NoError(t, err)
+	legacy, err := sk.sk.MarshalBinary()
+	require.NoError(t, err)
+	assert.Equal(t, draft, raw)
+	assert.NotEqual(t, legacy, raw)
+}
+
+func TestCompsig_PEMParsesLegacyRawEncoding(t *testing.T) {
+	sk := testKey(t, compsig.MLDSA65ES384()).(*compsigSigningKey)
+	raw, err := sk.sk.MarshalBinary()
+	require.NoError(t, err)
+
+	oid, err := compsigAlgToOID(sk.sk.Algorithm())
+	require.NoError(t, err)
+	inner, err := asn1.Marshal(raw)
+	require.NoError(t, err)
+	der, err := asn1.Marshal(
+		compsigPKCS8{
+			Version: 0,
+			Algo: compsigAlgorithmIdentifier{
+				Algorithm: oid,
+			},
+			PrivateKey: inner,
+		},
+	)
+	require.NoError(t, err)
+
+	parsed, err := parseCompsigPKCS8PrivateKey(der)
+	require.NoError(t, err)
+	draftOrig, err := sk.sk.MarshalDraftBinary()
+	require.NoError(t, err)
+	draftParsed, err := parsed.MarshalDraftBinary()
+	require.NoError(t, err)
+	assert.Equal(t, draftOrig, draftParsed)
 }
 
 func TestSupportedAlgs(t *testing.T) {
 	algs := SupportedAlgs()
 
 	assert.NotEmpty(t, algs)
-	assert.Len(t, algs, 22)
+	assert.Len(t, algs, 21)
 
 	expectedAlgs := []jwa.SignatureAlgorithm{
 		jwa.ES256(),
@@ -1756,10 +1764,9 @@ func TestSupportedAlgs(t *testing.T) {
 		jwa.MLDSA87(),
 		compsig.MLDSA44ES256(),
 		compsig.MLDSA65ES256(),
+		compsig.MLDSA65ES384(),
 		compsig.MLDSA87ES384(),
 		compsig.MLDSA44Ed25519(),
-		compsig.MLDSA65Ed25519(),
-		compsig.MLDSA87Ed448(),
 	}
 
 	for _, expected := range expectedAlgs {
