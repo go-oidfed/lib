@@ -18,6 +18,17 @@
   verification with `compsig.SetLegacyBase64URLVerification(true)` while old
   tokens remain in circulation.
 
+### Dependencies
+
+- `github.com/jwx-go/compsig/v4` 4.0.6 → 4.1.0
+- `github.com/lestrrat-go/jwx/v4` 4.6.0 → 4.7.2
+- `github.com/lestrrat-go/dsig` 1.4.0 → 1.5.0 (indirect)
+- `github.com/coreos/go-oidc/v3` 3.21.0 → 3.22.0
+- `github.com/go-jose/go-jose/v4` 4.1.6 → 4.1.8 (indirect)
+- `github.com/lithammer/fuzzysearch` 1.1.8 → 1.1.9
+- `github.com/redis/go-redis/v9` 9.24.0 → 9.24.1
+- `golang.org/x/text` 0.44.0 → 0.45.0
+
 ## go-oidfed/lib 0.15.0
 
 ### Features
