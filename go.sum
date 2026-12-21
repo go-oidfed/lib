@@ -65,8 +65,8 @@ github.com/lestrrat-go/jwx/v4 v4.7.2 h1:ofcvF4iMtQH8imtMbexUkFaF3fQ4Imgm4u/JNEO/
 github.com/lestrrat-go/jwx/v4 v4.7.2/go.mod h1:PrZHnBzQYILtj39Q5KHS+Zx3VFE3AQW38J+vWIcaRL4=
 github.com/lestrrat-go/option/v3 v3.0.0-alpha1 h1:dvdzLwm/Ba5CJUF3jQP7w/iNYSLfy7yyh9XXNa1WjxI=
 github.com/lestrrat-go/option/v3 v3.0.0-alpha1/go.mod h1:5KSg20dfsKkNJtjDmaQRLZVXuUrzuCCcz/gbDK0pfKk=
-github.com/lithammer/fuzzysearch v1.1.9 h1:sPEOOuJt3ZDhfHqIAPrldFgTUvVAI1hMT0gjhL4GN5E=
-github.com/lithammer/fuzzysearch v1.1.9/go.mod h1:MHMctQWO6y10dCdI3lRZn2bgpj3IsJIqNaNhhAsLEOM=
+github.com/lithammer/fuzzysearch v1.1.10 h1:wgK+WEzQR3jNaa907zGKy1cajmQT9C8oI+Aa99CpS5Q=
+github.com/lithammer/fuzzysearch v1.1.10/go.mod h1:MHMctQWO6y10dCdI3lRZn2bgpj3IsJIqNaNhhAsLEOM=
 github.com/luci/go-render v0.0.0-20160219211803-9a04cc21af0f h1:WVPqVsbUsrzAebTEgWRAZMdDOfkFx06iyhbIoyMgtkE=
 github.com/luci/go-render v0.0.0-20160219211803-9a04cc21af0f/go.mod h1:aS446i8akEg0DAtNKTVYpNpLPMc0SzsZ0RtGhjl0uFM=
 github.com/mattn/go-colorable v0.1.16 h1:+2YjeAe7xP1OQbZW1jERPWWCDLlNqFNCvjiqGiAt84A=
