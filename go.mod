@@ -1,9 +1,9 @@
 module github.com/go-oidfed/lib
 
-go 1.27.0
+go 1.27.3
 
 require (
-	github.com/TwiN/gocache/v2 v2.4.0
+	github.com/TwiN/gocache/v2 v2.4.2
 	github.com/adam-hanna/arrayOperations v1.0.1
 	github.com/cloudflare/circl v1.6.5
 	github.com/coreos/go-oidc/v3 v3.22.0
